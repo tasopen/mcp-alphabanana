@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 (2026-12-13)
+
+- Make Gemini Nano Banana 3 the default model and the target of `flash`.
+- Add direct 8K generation with file-only output and native alpha PNG for Nano Banana 3. Existing chroma-key and WebP workflows remain available.
+- Remove `Flash3.1` and `Flash2.5`. Use `NanoBanana3` or `Lite3.1`, respectively; `NanoBanana2.1` remains selectable.
+- Update dependencies, including Google Gen AI SDK 3, TypeScript 7 and Vitest 5.
+
 ## 1.6.0 (2026-10-08)
 
 ### Added

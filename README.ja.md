@@ -10,14 +10,16 @@ mcp-alphabanana は、Google Gemini を使って画像アセットを生成す�
 キーワード: MCP サーバー、Model Context Protocol、Gemini AI、画像生成、FastMCP
 
 主な特長:
-- Nano Banana 2.1 を既定とした画像生成、ほか Lite / Flash / Pro 各ティア
-- Web・ゲームパイプライン向けの透過 PNG / WebP アセット出力
+- 既定の Nano Banana 3 で 8K の直接生成とネイティブ透過 PNG に対応
+- WebP や、ネイティブ透過を使わない PNG ではクロマキー処理に対応
 - ローカル参照画像を使ったマルチ画像スタイルガイダンス
 - エージェントワークフロー向けの file / base64 / combine 出力
 
 ![alphabanana demo](https://raw.githubusercontent.com/tasopen/mcp-alphabanana/main/images/alphabanana.gif)
 
 ## クイックスタート
+
+npm パッケージには、Node.js 22 系の 22.14 以降、24 系、または 26.0 以降を使用してください。
 
 npx で MCP サーバーを起動:
 
@@ -68,7 +70,7 @@ Claude registry / MCPB 向けメタデータは `manifest.json` に定義して�
 - VS Code MCP
 - Cursor
 
-[FastMCP 3](https://www.npmjs.com/package/fastmcp) を使ってシンプルなコードベースと柔軟な出力オプションを実現しています。  
+[FastMCP 4](https://www.npmjs.com/package/fastmcp) を使ってシンプルなコードベースと柔軟な出力オプションを実現しています。
 
 Glama MCP Server badge:  
 <a href="https://glama.ai/mcp/servers/tasopen/mcp-alphabanana">
@@ -85,14 +87,14 @@ Claude Desktop では、中〜大きめの画像は `outputType=file` を優先�
 主なパラメータ:
 
 - `prompt` (string): 生成したい画像の説明
-- `model`: `NanoBanana2.1`（既定）、`Flash3.1`（非推奨）、`Lite3.1`、`Flash2.5`、`Pro3`、エイリアス `flash` / `pro`
+- `model`: `NanoBanana3`（既定）、`NanoBanana2.1`、`Lite3.1`、`Pro3`、別名 `flash` / `pro`
 - `outputWidth` / `outputHeight`: 通常モードでの出力画像ピクセルサイズ
 - `noresize` + `aspectRatio` + `output_resolution`: リサイズせず Gemini ネイティブサイズを返す
-- `output_resolution`: `1K`、`2K`、`4K`
+- `output_resolution`: `1K`、`2K`、`4K`、`8K`。`8K` は `NanoBanana3` のみ対応
 - `output_format`: `png`、`jpg`、`webp`
 - `outputType`: `file`、`base64`、`combine`
 - `outputPath`: `outputType` が `file` または `combine` の場合に必須
-- `transparent`: 透過 PNG / WebP 後処理を有効化
+- `transparent`: `NanoBanana3` の PNG はネイティブ透過、その他の PNG / WebP はクロマキー処理
 - `referenceImages`: ローカル参照画像ファイルの配列（任意）
 - `grounding_type` / `thinking_mode`: Gemini の高度な制御（`thinking_mode`: `minimal` / `medium` / `high`、既定 `medium`）
 
@@ -100,13 +102,20 @@ Claude Desktop では、中〜大きめの画像は `outputType=file` を優先�
 
 | 入力モデルID | 内部モデルID | 説明 |
 | --- | --- | --- |
-| `NanoBanana2.1` | `gemini-nano-banana-2.1` | **既定。** Google Nano Banana 2.1。画質・プロンプト追従・テキスト描画・参照画像処理が最も高品質。1K/2K/4K、参照画像最大 14 枚。 |
-| `Flash3.1` | `gemini-3.1-flash-image` | **非推奨。** 超高速。Thinking / Grounding 対応。Google は 2026-10-29（October 29, 2026）にシャットダウンし、同日以降はリクエスト拒否。`NanoBanana2.1` へ移行してください。 |
+| `NanoBanana3` | `gemini-nano-banana-3` | **既定。** 1K / 2K / 4K / 8K、ネイティブ透過 PNG。 |
+| `NanoBanana2.1` | `gemini-nano-banana-2.1` | 以前の既定。1K / 2K / 4K。 |
 | `Lite3.1` | `gemini-3.1-flash-lite-image` | 超高速かつコスト効率の高い 1K 専用モデル。Search Grounding 非対応。 |
-| `Flash2.5` | `gemini-2.5-flash-image` | 旧 Flash 系。安定性高め。低コスト。1K のみ。 |
-| `Pro3` | `gemini-3-pro-image` | 高品質な Pro モデル。 |
-| `flash` | `gemini-nano-banana-2.1` | 既定モデル（`NanoBanana2.1`）へのエイリアス。 |
+| `Pro3` | `gemini-3-pro-image` | 高品質モデル。1K / 2K / 4K。 |
+| `flash` | `gemini-nano-banana-3` | `NanoBanana3` の別名。 |
 | `pro` | `gemini-3-pro-image` | `Pro3` へのエイリアス。 |
+
+**1.7.0 への移行:** `flash` の参照先は `NanoBanana3` に変わりました。`Flash3.1` は `NanoBanana3`、`Flash2.5` は `Lite3.1` に置き換えてください。以前の既定モデルを使い続けるには `model: "NanoBanana2.1"` を指定します。変更の詳細は[変更履歴](CHANGELOG.md)を参照してください。
+
+### 8K の直接生成とネイティブ透過
+
+8K 生成には `NanoBanana3`、`outputType: "file"`、絶対パスの `outputPath` が必要です。クライアントの待機時間は少なくとも 300 秒に設定してください。8K では `base64` と `combine` を使用できません。
+
+通常モードで指定できる最終寸法は、各辺 8～8192 ピクセルです。いずれかの辺が 4096 ピクセルを超える場合、`output_resolution` を省略すると 8K が自動選択され、それより低い解像度を明示するとエラーになります。`noresize: true` ではモデルが生成した寸法をそのまま使うため、片辺が 8192 ピクセルを超える場合があります。下記の縦長の使用例を参照してください。
 
 ### パラメータ
 
@@ -117,8 +126,8 @@ Claude Desktop では、中〜大きめの画像は `outputType=file` を優先�
 | `prompt` | string | 必須 | 生成したい画像の説明 |
 | `outputFileName` | string | 必須 | 出力ファイル名（拡張子がなければ自動付与） |
 | `outputType` | enum | `combine` | `file`、`base64`、または `combine` |
-| `model` | enum | `NanoBanana2.1` | `NanoBanana2.1` / `Flash3.1` / `Lite3.1` / `Flash2.5` / `Pro3` / `flash` / `pro` |
-| `output_resolution` | string | auto | `1K` / `2K` / `4K`（`0.5K` は v1.6.0 で削除）。`noresize=true` の場合は必須 |
+| `model` | enum | `NanoBanana3` | 上記のモデル一覧を参照 |
+| `output_resolution` | string | 自動 | `1K` / `2K` / `4K` / `8K`（`8K` は `NanoBanana3` のみ）。`noresize=true` の場合は必須 |
 | `noresize` | boolean | `false` | 生成後リサイズを行わず、Gemini ネイティブの寸法を返す |
 | `aspectRatio` | enum | optional | `noresize=true` の場合に必須。例: `1:1`、`16:9`、`4:5` |
 | `outputWidth` | integer | `noresize=true` 以外では必須 | 出力幅（ピクセル） |
@@ -130,11 +139,11 @@ Claude Desktop では、中〜大きめの画像は `outputType=file` を優先�
 | `colorTolerance` | integer | `30` | 透過カラーのマッチング許容範囲 |
 | `fringeMode` | enum | `auto` | `auto` / `crisp` / `hd` |
 | `resizeMode` | enum | `crop` | `crop` / `stretch` / `letterbox` / `contain` |
-| `grounding_type` | enum | `none` | `none` / `text` / `image` / `both`（Grounding 対応モデル: `NanoBanana2.1` / `Flash3.1` / `Pro3`） |
-| `thinking_mode` | enum | `medium` | `minimal` / `medium` / `high`（Thinking 対応モデル: `NanoBanana2.1` は3値すべて対応。`Flash3.1` / `Pro3` は `minimal` / `high` のみで、非対応値は各モデルの既定値にフォールバック） |
+| `grounding_type` | enum | `none` | `none` / `text` / `image` / `both`（対応モデル：`NanoBanana3` / `NanoBanana2.1` / `Pro3`） |
+| `thinking_mode` | enum | `medium` | `minimal` / `medium` / `high`。`Pro3` は `minimal` / `high` のみで、非対応値は `minimal` に切り替え |
 | `include_thoughts` | boolean | `false` | メタデータ有効時にモデルの推論フィールドを返す |
 | `include_metadata` | boolean | `false` | JSON 出力に grounding / reasoning メタデータを含める |
-| `referenceImages` | array | `[]` | 最大 14 ファイル（`NanoBanana2.1` / `Flash3.1` / `Pro3` / `Lite3.1`）、`Flash2.5` は 3 枚 |
+| `referenceImages` | array | `[]` | 最大 14 ファイル |
 | `debug` | boolean | `false` | デバッグ用途の中間ファイルを保存 |
 
 ## mcp-alphabanana を選ぶ理由
@@ -145,14 +154,13 @@ Claude Desktop では、中〜大きめの画像は `outputType=file` を優先�
 
 ## 主な機能
 
-- **Nano Banana 2.1 を既定に**（`gemini-nano-banana-2.1`、出力 1K/2K/4K）
+- **Nano Banana 3 が既定**（`gemini-nano-banana-3`、8K 直接生成とネイティブ透過 PNG）
 - **Nano Banana 2 Lite** (`Lite3.1`): 素早いドラフト作成や低レイテンシな反復試行に適した、超高速かつコスト効率の高い 1K 専用モデル
 - **高度なマルチ画像推論**（参照画像を最大 14 枚）
-- **Thinking / Grounding 対応**（`NanoBanana2.1` / `Flash3.1` / `Pro3`）
-- **透過 PNG / WebP 出力**（カラーキー後処理 + デスピル）
+- **思考・検索グラウンディング対応**（`NanoBanana3` / `NanoBanana2.1` / `Pro3`）
+- **透過 PNG / WebP 出力**（ネイティブ PNG またはクロマキー処理）
 - **複数の出力形式**: file / base64 / combine
 - **柔軟なリサイズモード**: crop / stretch / letterbox / contain
-- **複数モデルティア**: NanoBanana2.1（既定） / Flash3.1（非推奨） / Lite3.1 / Flash2.5 / Pro3 / 互換エイリアス
 
 ## 出力サンプル
 
@@ -217,7 +225,6 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 ```json
 {
   "prompt": "金の縁取りがある木製のピクセルアート宝箱",
-  "model": "NanoBanana2.1",
   "outputFileName": "chest",
   "outputType": "base64",
   "outputWidth": 64,
@@ -226,14 +233,16 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 }
 ```
 
+`model` を省略すると `NanoBanana3` が選ばれます。既定の PNG 形式で `transparent: true` を指定すると、この小さなプレビューにはネイティブ透過が使われます。
+
 #### リサイズなしでネイティブサイズを返す
 
 ```json
 {
   "prompt": "バナナのマスコットが入ったフラットなアプリアイコン",
-  "model": "NanoBanana2.1",
   "outputFileName": "banana-icon-native",
-  "outputType": "base64",
+  "outputType": "file",
+  "outputPath": "/path/to/output",
   "noresize": true,
   "aspectRatio": "1:1",
   "output_resolution": "1K",
@@ -241,14 +250,33 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 }
 ```
 
-このモードでは、指定したアスペクト比と解像度に対応する Gemini ネイティブのピクセルサイズをそのまま返します。たとえば `1:1` + `1K` なら `1024x1024` がリサイズなしで返ります。（`0.5K` は v1.6.0 で削除されました。）
+`NanoBanana3` で `1:1` と `1K` を指定すると、リサイズせずに `1024 × 1024` で出力します。
+
+#### リサイズなしの 8K 透過 PNG
+
+```json
+{
+  "prompt": "飛ぶカワセミをかたどった七宝焼きのブローチ。ブローチだけを中央に置き、全体が画面に収まる構図",
+  "model": "NanoBanana3",
+  "outputFileName": "kingfisher-brooch-8k",
+  "outputType": "file",
+  "outputPath": "/path/to/output",
+  "noresize": true,
+  "aspectRatio": "9:16",
+  "output_resolution": "8K",
+  "output_format": "png",
+  "transparent": true
+}
+```
+
+`/path/to/output` は書き込み可能なディレクトリの絶対パス（Windows では `C:/images` など）に置き換えてください。この縦長画像は `6120 × 10880` で出力されます。元のアルファチャンネルを保持するため、`transparentColor` は指定しません。
 
 #### 応用例（縦型ポスター + Thinking）
 
 ```json
 {
   "prompt": "ヨーロッパの黄金色の夕暮れの田園風景の上を翼を広げた若いカップルが手をつないで飛ぶ、縦型フォトリアル旅行ポスター。ブドウ畑・村・森・川・丘の上の中世の城が広がる風景。上部に大きな見出し FLY THE COUNTRYSIDE、下部に Magical Wings Day Tours のブランド表記。",
-  "model": "NanoBanana2.1",
+  "model": "NanoBanana3",
   "output_resolution": "1K",
   "outputFileName": "photoreal-travel-poster",
   "outputType": "file",
@@ -266,9 +294,10 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 ```json
 {
   "prompt": "クアラルンプールの今日の天気と主要スカイラインを盛り込んだモダンな旅行ポスター",
-  "model": "NanoBanana2.1",
+  "model": "NanoBanana3",
   "outputFileName": "kl_travel_poster",
-  "outputType": "base64",
+  "outputType": "file",
+  "outputPath": "/path/to/output",
   "outputWidth": 1024,
   "outputHeight": 1024,
   "grounding_type": "text",
@@ -281,6 +310,8 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 このサンプルでは Google Search Grounding を有効化し、JSON に grounding / reasoning メタデータを返します。
 
 #### 参照画像つき生成
+
+この例では、以前の既定モデル `NanoBanana2.1` を明示的に選択しています。
 
 ```json
 {
@@ -305,11 +336,11 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 
 ## 透過と出力形式
 
-- **PNG**: 完全アルファ対応、カラーキー + デスピル
-- **WebP**: 完全アルファ対応、より高い圧縮効率
-- **JPEG**: 透過非対応（不透明背景にフォールバック）
+- **PNG:** `NanoBanana3` で `transparent: true` を指定し、`transparentColor` を省略すると、半透明も含めて元のアルファチャンネルを保持します。`noresize: true` の場合は生成された PNG をそのまま保存します。`transparentColor` を指定するか別のモデルを使うと、サーバー側でクロマキー処理を行います。
+- **WebP:** `transparent: true` を指定すると、`NanoBanana3` でもサーバー側のクロマキー処理で透過画像を作ります。
+- **JPEG:** 透過には対応していません。`transparent` を指定しても不透明な画像になります。
 
-> Nano Banana 2.1 はネイティブな透過出力に対応していません。`transparent=true` を指定すると、mcp-alphabanana がローカル後処理でアルファチャンネルを生成します。
+`colorTolerance` と `fringeMode` はクロマキー処理にのみ適用されます。
 
 ## 開発
 

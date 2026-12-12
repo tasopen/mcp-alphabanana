@@ -6,23 +6,20 @@
  *   - Google model IDs
  *   - the default model
  *   - aliases
- *   - lifecycle (status / shutdown date)
  *   - capabilities (supported resolutions, reference-image limits, thinking, grounding)
  *   - supported output resolutions
  *
  * Model selection, validation, and MCP schema generation all consume this file
  * (see `src/model-resolver.ts`, `src/index.ts`, `src/utils/gemini-client.ts`).
- *
- * v1.6.0: NanoBanana2.1 (`gemini-nano-banana-2.1`) is the default model,
- * `flash` resolves to it, Flash3.1 is deprecated (shutdown 2026-10-29),
- * and `0.5K` output resolution has been removed.
  */
 
-/** Canonical supported output resolutions (v1.6.0: `0.5K` removed). */
-export const SUPPORTED_RESOLUTIONS = ['1K', '2K', '4K'] as const;
+export const SUPPORTED_RESOLUTIONS = ['1K', '2K', '4K', '8K'] as const;
+const STANDARD_RESOLUTIONS = ['1K', '2K', '4K'] as const;
 export type ResolutionKey = (typeof SUPPORTED_RESOLUTIONS)[number];
 
-export type ModelStatus = 'stable' | 'deprecated';
+const STANDARD_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'] as const;
+export const SUPPORTED_ASPECT_RATIO_KEYS = [...STANDARD_ASPECT_RATIOS, '1:4', '4:1', '1:8', '8:1'] as const;
+export type AspectRatioKey = (typeof SUPPORTED_ASPECT_RATIO_KEYS)[number];
 
 /** Thinking levels accepted across models (v1.6.0: `medium` added for NanoBanana2.1). */
 export const THINKING_LEVELS = ['minimal', 'medium', 'high'] as const;
@@ -31,6 +28,8 @@ export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 export interface ModelCapabilities {
   /** Output resolutions the model accepts (used for validation and clamping). */
   supportedResolutions: readonly ResolutionKey[];
+  supportedAspectRatios: readonly AspectRatioKey[];
+  nativeTransparency?: boolean;
   /** Maximum number of reference images accepted by the model. */
   maxReferenceImages: number;
   /** Whether the model supports Gemini thinking configuration. */
@@ -46,12 +45,8 @@ export interface ModelCapabilities {
 export interface ModelDefinition {
   /** Google Gemini model ID sent to the API. */
   readonly modelId: string;
-  /** Lifecycle status. */
-  readonly status: ModelStatus;
   /** Marks the single default model. */
   readonly default?: boolean;
-  /** ISO date (YYYY-MM-DD) from which Google no longer serves the model. */
-  readonly shutdownDate?: string;
   /** Model-specific capabilities. */
   readonly capabilities: ModelCapabilities;
 }
@@ -61,12 +56,13 @@ export interface ModelDefinition {
  * through the MCP schema (e.g. `MODEL_CONFIG['NanoBanana2.1']`).
  */
 export const MODEL_CONFIG = {
-  'NanoBanana2.1': {
-    modelId: 'gemini-nano-banana-2.1',
-    status: 'stable',
+  NanoBanana3: {
+    modelId: 'gemini-nano-banana-3',
     default: true,
     capabilities: {
       supportedResolutions: SUPPORTED_RESOLUTIONS,
+      supportedAspectRatios: SUPPORTED_ASPECT_RATIO_KEYS,
+      nativeTransparency: true,
       maxReferenceImages: 14,
       thinking: true,
       thinkingLevels: ['minimal', 'medium', 'high'],
@@ -74,36 +70,24 @@ export const MODEL_CONFIG = {
       grounding: true,
     },
   },
-  'Flash3.1': {
-    modelId: 'gemini-3.1-flash-image',
-    status: 'deprecated',
-    shutdownDate: '2026-10-29',
+  'NanoBanana2.1': {
+    modelId: 'gemini-nano-banana-2.1',
     capabilities: {
-      supportedResolutions: SUPPORTED_RESOLUTIONS,
+      supportedResolutions: STANDARD_RESOLUTIONS,
+      supportedAspectRatios: SUPPORTED_ASPECT_RATIO_KEYS,
       maxReferenceImages: 14,
       thinking: true,
-      thinkingLevels: ['minimal', 'high'],
-      defaultThinkingLevel: 'minimal',
+      thinkingLevels: ['minimal', 'medium', 'high'],
+      defaultThinkingLevel: 'medium',
       grounding: true,
     },
   },
   'Lite3.1': {
     modelId: 'gemini-3.1-flash-lite-image',
-    status: 'stable',
     capabilities: {
       supportedResolutions: ['1K'],
+      supportedAspectRatios: STANDARD_ASPECT_RATIOS,
       maxReferenceImages: 14,
-      thinking: false,
-      thinkingLevels: [],
-      grounding: false,
-    },
-  },
-  'Flash2.5': {
-    modelId: 'gemini-2.5-flash-image',
-    status: 'stable',
-    capabilities: {
-      supportedResolutions: ['1K'],
-      maxReferenceImages: 3,
       thinking: false,
       thinkingLevels: [],
       grounding: false,
@@ -111,9 +95,9 @@ export const MODEL_CONFIG = {
   },
   'Pro3': {
     modelId: 'gemini-3-pro-image',
-    status: 'stable',
     capabilities: {
-      supportedResolutions: SUPPORTED_RESOLUTIONS,
+      supportedResolutions: STANDARD_RESOLUTIONS,
+      supportedAspectRatios: STANDARD_ASPECT_RATIOS,
       maxReferenceImages: 14,
       thinking: true,
       thinkingLevels: ['minimal', 'high'],
@@ -127,7 +111,7 @@ export type PublicModelName = keyof typeof MODEL_CONFIG;
 
 /** Public alias → canonical model key. Resolved through `resolveModelKey`. */
 export const MODEL_ALIASES = {
-  flash: 'NanoBanana2.1',
+  flash: 'NanoBanana3',
   pro: 'Pro3',
 } as const satisfies Record<string, PublicModelName>;
 
@@ -161,7 +145,6 @@ export const DEFAULT_MODEL: PublicModelName = (() => {
 
 /**
  * Default thinking level, derived from the default model's capabilities.
- * NanoBanana2.1's model default is `medium` (Google documentation).
  */
 export const DEFAULT_THINKING_LEVEL: ThinkingLevel =
   (MODEL_CONFIG[DEFAULT_MODEL].capabilities as ModelCapabilities).defaultThinkingLevel ?? 'minimal';
@@ -179,8 +162,6 @@ export function isModelAlias(value: string): value is ModelAlias {
 /**
  * Resolve an alias or canonical name to the canonical model key.
  * Returns `undefined` for unknown models.
- *
- *   "flash" → "NanoBanana2.1" → MODEL_CONFIG["NanoBanana2.1"] → "gemini-nano-banana-2.1"
  */
 export function resolveModelKey(input: string): PublicModelName | undefined {
   if (isPublicModelName(input)) return input;
@@ -262,38 +243,7 @@ export function clampResolutionToModel(
   return best;
 }
 
-const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-/** Format an ISO `YYYY-MM-DD` date as e.g. `October 29, 2026`. */
-export function formatShutdownDate(isoDate: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!match) return isoDate;
-  const [, year, month, day] = match;
-  return `${MONTH_NAMES[Number(month) - 1]} ${Number(day)}, ${year}`;
-}
-
 /** Human-readable list of every value accepted by the `model` parameter. */
 export function formatModelList(): string {
   return [...PUBLIC_MODEL_NAMES, ...MODEL_ALIAS_NAMES].join(', ');
-}
-
-/** Deprecation warning for a model with `status: 'deprecated'`. */
-export function buildDeprecationWarning(name: string, definition: ModelDefinition): string {
-  const shutdown = definition.shutdownDate
-    ? `Google has announced its shutdown for ${formatShutdownDate(definition.shutdownDate)}.`
-    : 'Google has announced its shutdown.';
-  const replacement = DEFAULT_MODEL;
-  return `${name} (${definition.modelId}) is deprecated.\n${shutdown}\nPlease migrate to ${replacement}.`;
-}
-
-/** Error message used once the shutdown date has been reached. */
-export function buildShutdownError(name: string, definition: ModelDefinition): string {
-  const shutdown = definition.shutdownDate
-    ? `Google shut down this model on ${formatShutdownDate(definition.shutdownDate)}.`
-    : 'Google shut down this model.';
-  const replacement = DEFAULT_MODEL;
-  return `${name} (${definition.modelId}) is no longer supported.\n${shutdown}\nPlease use ${replacement} instead.`;
 }

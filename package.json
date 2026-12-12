@@ -1,9 +1,10 @@
 {
   "name": "@tasopen/mcp-alphabanana",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "MCP server for image generation using Google Gemini AI",
   "main": "dist/index.js",
   "type": "module",
+  "engines": { "node": "^22.14.0 || ^24.0.0 || >=26.0.0" },
   "bin": {
     "mcp-alphabanana": "dist/index.js"
   },
@@ -22,8 +23,9 @@
     "dev": "npx fastmcp dev src/index.ts",
     "inspect": "npx fastmcp inspect src/index.ts",
     "start": "node dist/index.js",
-    "test": "vitest run test/model-config.test.ts test/transparency.test.ts test/sanity.test.ts",
-    "test:unit": "vitest run test/model-config.test.ts test/transparency.test.ts",
+    "test": "vitest run test/model-config.test.ts test/gemini-client.test.ts test/native-image.test.ts test/transparency.test.ts test/sanity.test.ts",
+    "test:unit": "vitest run test/model-config.test.ts test/gemini-client.test.ts test/native-image.test.ts test/transparency.test.ts",
+    "test:8k": "cross-env MCP_TEST_8K=1 vitest run test/live-8k.test.ts",
     "test:sanity": "vitest run test/sanity.test.ts",
     "test:full": "vitest run",
     "test:transparency": "vitest run test/transparency.test.ts",
@@ -57,25 +59,24 @@
     "url": "https://github.com/tasopen/mcp-alphabanana/issues"
   },
   "dependencies": {
-    "@google/genai": "^2.28.0",
-    "fastmcp": "^4.22.4",
-    "sharp": "^0.35.5",
-    "zod": "^4.6.5"
+    "@google/genai": "^3.9.0",
+    "fastmcp": "^4.30.23",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "@img/sharp-darwin-arm64": "^0.35.5",
-    "@img/sharp-darwin-x64": "^0.35.5",
-    "@img/sharp-linux-arm64": "^0.35.5",
-    "@img/sharp-linux-x64": "^0.35.5",
-    "@img/sharp-win32-x64": "^0.35.5"
+    "@img/sharp-darwin-arm64": "0.35.6",
+    "@img/sharp-darwin-x64": "0.35.6",
+    "@img/sharp-linux-arm64": "0.35.6",
+    "@img/sharp-linux-x64": "0.35.6",
+    "@img/sharp-win32-x64": "0.35.6"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "@types/node": "^25.9.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^22.20.8",
     "cross-env": "^10.1.0",
-    "ts-node": "^10.9.2",
     "tsx": "^4.23.15",
-    "typescript": "^5.5.0",
-    "vitest": "^4.1.10"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

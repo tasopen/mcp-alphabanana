@@ -113,12 +113,13 @@ function logToolDiagnostics(
 export async function callToolAndParse(
   client: Client,
   request: ToolCallRequest,
-  context: ToolCallDiagnosticsContext
+  context: ToolCallDiagnosticsContext,
+  timeout?: number,
 ): Promise<{ rawResult: unknown; parsed: any }> {
   let rawResult: unknown;
 
   try {
-    rawResult = await client.callTool(request);
+    rawResult = await client.callTool(request, undefined, { timeout });
   } catch (error) {
     logToolDiagnostics('callTool threw an exception', request, context, { error });
     throw error;
@@ -151,6 +152,7 @@ export function parseToolResult(result: any): any {
   if (!textItem?.text) {
     throw new Error('Tool result missing text content');
   }
+  if (result.isError) throw new Error(textItem.text);
   return JSON.parse(textItem.text);
 }
 

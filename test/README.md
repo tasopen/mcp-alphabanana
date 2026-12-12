@@ -9,7 +9,8 @@
 
 ### Unit (no API calls)
 
-- `model-config.test.ts`: model mapping, default model, alias resolution, Flash3.1 lifecycle/shutdown (injectable clock), resolution validation, capability limits.
+- `model-config.test.ts`: model mapping, removed names, aliases, capability limits, and 8K selection.
+- `gemini-client.test.ts` and `native-image.test.ts`: mocked Gemini requests, PNG alpha validation, and alpha-preserving resize.
 - `transparency.test.ts`: existing transparency post-processing behavior (`transparent=false` skips color keying, `transparent=true` produces alpha, JPG ignores transparency).
 
 Run:
@@ -34,7 +35,10 @@ npm run test:sanity
 
 ### Full
 
-- Exercises base64-only, file output, combine output, JPG transparency warning, relative outputPath error, reference images, `0.5K` validation rejection, and the Flash3.1 deprecation warning (before its 2026-10-29 shutdown).
+- Exercises base64-only, file output, combine output, JPG transparency warning, relative outputPath error, reference images, and `0.5K` validation rejection.
+- `npm run test:8k` is a separate, paid acceptance suite. Set `GEMINI_API_KEY`; it tests normal 8K, native landscape 8K, and native portrait 8K with alpha. Ordinary CI does not run it.
+
+On 2026-12-12 (Windows, Node.js 24), all three 8K cases passed with `gemini-nano-banana-3`. Google reported approximately 29 s, 32 s, and 42 s server-side respectively; decoded input payloads were approximately 25, 26, and 70 MiB. The native portrait PNG contained non-opaque pixels at 6120 × 10880.
 - Optional fallback-write test if `MCP_TEST_UNWRITABLE_PATH` is provided.
 
 Run:

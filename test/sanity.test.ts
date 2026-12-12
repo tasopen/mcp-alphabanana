@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { getGeminiNativeSize } from '../src/utils/aspect-ratio.js';
-import { callToolAndParse, closeMcpClient, createMcpClient } from './helpers/mcp-client.js';
+import { callToolAndParse, closeMcpClient, createMcpClient, parseToolResult } from './helpers/mcp-client.js';
 import { outputDir } from './helpers/paths.js';
 
 const hasApiKey = Boolean(process.env.GEMINI_API_KEY);
@@ -47,7 +47,7 @@ describe('mcp-alphabanana sanity', () => {
   });
 
   test('native Gemini size lookup matches square 1K output', () => {
-    expect(getGeminiNativeSize('1:1', '1K')).toEqual({ width: 1024, height: 1024 });
+    expect(getGeminiNativeSize('NanoBanana3', '1:1', '1K')).toEqual({ width: 1024, height: 1024 });
   });
 
   test('tool schema exposes canonical models, aliases, and the default model', async () => {
@@ -59,9 +59,9 @@ describe('mcp-alphabanana sanity', () => {
 
     expect(Array.isArray(modelSchema?.enum)).toBe(true);
     expect(modelSchema.enum).toEqual(
-      expect.arrayContaining(['NanoBanana2.1', 'Flash3.1', 'Lite3.1', 'Flash2.5', 'Pro3', 'flash', 'pro'])
+      ['NanoBanana3', 'NanoBanana2.1', 'Lite3.1', 'Pro3', 'flash', 'pro']
     );
-    expect(modelSchema.default).toBe('NanoBanana2.1');
+    expect(modelSchema.default).toBe('NanoBanana3');
 
     const thinkingSchema = (generateTool?.inputSchema as any)?.properties?.thinking_mode;
     expect(thinkingSchema?.enum).toEqual(['minimal', 'medium', 'high']);
@@ -69,14 +69,14 @@ describe('mcp-alphabanana sanity', () => {
   });
 
 
-  test.runIf(hasApiKey)('Flash2.5 legacy model still generates', async () => {
+  test.each(['Flash3.1', 'Flash2.5'])('removed model %s is rejected', async (model) => {
     if (!handle) throw new Error('MCP client not initialized');
     const request = {
       name: 'generate_image',
       arguments: {
         prompt: 'A tiny pixel art blue berry game icon, centered on a plain light gray background.',
-        model: 'Flash2.5',
-        outputFileName: 'sanity_flash25_legacy',
+        model,
+        outputFileName: 'removed',
         outputType: 'base64',
         outputWidth: 32,
         outputHeight: 32,
@@ -85,15 +85,26 @@ describe('mcp-alphabanana sanity', () => {
         transparent: false,
       },
     };
-    const { parsed } = await callToolAndParse(handle.client, request, {
-      testName: 'sanity: Flash2.5 legacy model still generates',
+    expect(await handle.client.callTool(request)).toMatchObject({
+      isError: true, content: [{ type: 'text', text: expect.stringContaining('model:') }],
     });
-    expect(parsed.success).toBe(true);
-    expect(parsed.base64).toBeTruthy();
-    expect(parsed.mimeType).toBe('image/png');
   });
 
-  test.runIf(hasApiKey)('default model (NanoBanana2.1) minimal image generation', async () => {
+  test.each([
+    { args: { outputWidth: 4097 }, error: '8K requires outputType' },
+    { args: { model: 'Lite3.1', output_resolution: '8K' }, error: 'Lite3.1 does not support 8K' },
+    { args: { outputWidth: 4097, output_resolution: '4K' }, error: 'require 8K generation' },
+  ])('rejects incompatible 8K options before contacting Gemini: $error', async ({ args, error }) => {
+    const response = await handle!.client.callTool({
+      name: 'generate_image', arguments: {
+        prompt: 'offline validation', outputFileName: 'unused', outputType: 'base64',
+        outputWidth: 32, outputHeight: 32, ...args,
+      },
+    });
+    expect(parseToolResult(response)).toMatchObject({ success: false, message: expect.stringContaining(error) });
+  });
+
+  test.runIf(hasApiKey)('default model (NanoBanana3) minimal image generation', async () => {
     if (!handle) throw new Error('MCP client not initialized');
     const request = {
       name: 'generate_image',
@@ -110,7 +121,7 @@ describe('mcp-alphabanana sanity', () => {
       },
     };
     const { parsed } = await callToolAndParse(handle.client, request, {
-      testName: 'sanity: default model (NanoBanana2.1) minimal image generation',
+      testName: 'sanity: default model (NanoBanana3) minimal image generation',
     });
     expect(parsed.success).toBe(true);
     expect(parsed.mimeType || parsed.format).toBe('image/png');

@@ -35,20 +35,18 @@ const SERVER_VERSION = /^\d+\.\d+\.\d+$/.test(PACKAGE_VERSION.version ?? '')
 import {
   SUPPORTED_ASPECT_RATIO_KEYS,
   getGeminiNativeSize,
-  selectAspectRatio,
-  type AspectRatioKey,
 } from './utils/aspect-ratio.js';
 import {
   DEFAULT_MODEL,
   DEFAULT_THINKING_LEVEL,
   MODEL_ENUM_VALUES,
   THINKING_LEVELS,
-  clampResolutionToModel,
+  formatModelList,
   formatResolutionList,
   getMaxReferenceImages,
   isResolutionSupported,
 } from './config/model-config.js';
-import { resolveModel } from './model-resolver.js';
+import { resolveModelOrThrow } from './model-resolver.js';
 import {
   generateWithGemini,
   type GroundingType,
@@ -57,6 +55,8 @@ import {
   type ReferenceImage,
 } from './utils/gemini-client.js';
 import { postProcess, postProcessWithDebug, saveDebugImage } from './utils/post-processor.js';
+import { MAX_OUTPUT_SIDE, planGeneration } from './utils/generation-plan.js';
+import { inspectGeneratedImage } from './utils/generated-image.js';
 
 // Supported image extensions and their MIME types
 const SUPPORTED_IMAGE_TYPES: Record<string, 'image/png' | 'image/jpeg' | 'image/webp'> = {
@@ -101,7 +101,7 @@ const GenerateImageParams = z.object({
   // Model settings (REQUIRED - affects cost and capabilities)
     // Model list and default are derived from src/config/model-config.ts (single source of truth).
     model: z.enum(MODEL_ENUM_VALUES).default(DEFAULT_MODEL)
-      .describe(`Model tier to use for generation (default: ${DEFAULT_MODEL}; see tool description for details; "flash" resolves to ${DEFAULT_MODEL}, "pro" to Pro3; "Lite3.1" is the low-latency Nano Banana 2 Lite model, 1K-only, no grounding; "Flash3.1" is deprecated — Google shuts it down on October 29, 2026)`),
+      .describe(`Model (default: ${DEFAULT_MODEL}): ${formatModelList()}. Only NanoBanana3 supports 8K and native transparent PNG.`),
     // output_resolution is normally auto-calculated from pixel size; set only to intentionally override.
     // Validated against the central model configuration (0.5K was removed in v1.6.0).
     output_resolution: z.string().optional()
@@ -114,9 +114,9 @@ const GenerateImageParams = z.object({
     .describe('Gemini aspect ratio to use directly when noresize=true. Ignored in normal resize mode.'),
 
   // Output dimensions
-  outputWidth: z.number().int().min(8).max(4096).optional()
+  outputWidth: z.number().int().min(8).max(MAX_OUTPUT_SIDE).optional()
     .describe('Output image width in pixels. Required unless noresize=true. In normal mode, the image will be generated using the closest supported Gemini aspect ratio and resolution, then resized to this width.'),
-  outputHeight: z.number().int().min(8).max(4096).optional()
+  outputHeight: z.number().int().min(8).max(MAX_OUTPUT_SIDE).optional()
     .describe('Output image height in pixels. Required unless noresize=true. In normal mode, the image will be generated using the closest supported Gemini aspect ratio and resolution, then resized to this height.'),
   output_format: z.enum(['png', 'jpg', 'webp']).default('png')
     .describe('Output format'),
@@ -125,9 +125,9 @@ const GenerateImageParams = z.object({
 
   // Transparency processing
   transparent: z.boolean().default(false)
-    .describe('Request transparent background (PNG or WebP only). Background color is selected by histogram analysis.'),
+    .describe('Request a transparent background. NanoBanana3 PNG uses native alpha unless transparentColor is set. Other transparent outputs use chroma key.'),
   transparentColor: z.string().nullable().default(null)
-    .describe('Color to make transparent. Hex (e.g. #FF00FF). null defaults to #FF00FF when transparent=true.'),
+    .describe('Set a chroma key color (e.g. #FF00FF). With null, NanoBanana3 PNG uses native alpha and other outputs default to automatic chroma key.'),
   colorTolerance: z.number().int().min(0).max(255).default(30)
     .describe('Tolerance for color matching (0-255). Higher values are more permissive for transparent color selection and keying.'),
 
@@ -144,7 +144,7 @@ const GenerateImageParams = z.object({
   grounding_type: z.enum(['none', 'text', 'image', 'both']).default('none')
     .describe('Grounding tool usage (requires a grounding-capable model; see [Model Guidance] in the tool description)'),
   thinking_mode: z.enum(THINKING_LEVELS).default(DEFAULT_THINKING_LEVEL)
-    .describe(`Thinking level: minimal, medium, high (default: ${DEFAULT_THINKING_LEVEL}, matching NanoBanana2.1's model default; requires a thinking-capable model — NanoBanana2.1 accepts all three levels, Flash3.1/Pro3 accept minimal/high and fall back to their own default otherwise)`),
+    .describe(`Thinking level: minimal, medium, high (default: ${DEFAULT_THINKING_LEVEL}; Pro3 supports minimal/high; Lite3.1 does not support thinking).`),
   include_thoughts: z.boolean().default(false)
     .describe('Optional (default: false). Request thought fields from Gemini (thinking-capable models only). Thought content is returned in MCP response only when include_metadata=true.'),
   include_metadata: z.boolean().default(false)
@@ -238,6 +238,7 @@ interface GenerateImageOutput {
   warning?: string;
   debugPrompt?: string;
   metadata?: {
+    modelVersion?: string;
     requestedGrounding: GroundingType;
     effectiveGrounding: GroundingType;
     grounding?: unknown;
@@ -265,7 +266,10 @@ const server = new FastMCP({
 // Register the generate_image tool
 server.addTool({
   name: 'generate_image',
+  description: `Generate image assets with Gemini AI. Models: ${formatModelList()}. NanoBanana3 (default, alias flash) supports direct 8K and native transparent PNG. For 8K, use outputType="file" and an absolute outputPath, and allow at least 300 seconds. Either output side above 4096 selects 8K; for native dimensions set noresize=true with aspectRatio and output_resolution. For native alpha set transparent=true with PNG and omit transparentColor. Other transparent outputs use chroma key. Preserve the user's prompt as-is.`,
+  /*
   description: `Generate image assets using Gemini AI with optional transparency and reference images.\n\n[Claude Desktop Guidance]\n- Prefer outputType='file' for medium or large images. base64 and combine responses can exceed Claude Desktop's context limit.\n- On Claude Desktop for Windows, use the FileSystem extension to choose reference-image paths and a writable absolute outputPath before calling this tool.\n- Use base64 only for small previews or when the client explicitly needs inline image data.\n\n[Model Guidance]\n- NanoBanana2.1 (default): Google Nano Banana 2.1 (gemini-nano-banana-2.1). Best overall quality, prompt adherence, character consistency, text rendering and reference-image handling. Supports 1K/2K/4K and up to 14 reference images, plus thinking and grounding.\n- Flash3.1 (deprecated): gemini-3.1-flash-image. Google shuts it down on October 29, 2026; requests are rejected from that date. Please migrate to NanoBanana2.1.\n- Lite3.1 (Nano Banana 2 Lite): Ultra-fast, cost-effective, 1K-only, no search grounding. Ideal for quick drafting and low-latency iteration.\n- Pro3: Higher fidelity, but more costly and slower.\n- Flash2.5: Legacy, maintained for compatibility. 1K only.\nAliases: 'flash' resolves to NanoBanana2.1 (the default), 'pro' to Pro3.\n\n[Thinking]\nthinking_mode accepts minimal, medium, high (default: medium, matching NanoBanana2.1's model default). NanoBanana2.1 supports all three levels; Flash3.1 and Pro3 support minimal/high and fall back to their own default when given an unsupported level.\n\n[Resolutions]\noutput_resolution supports 1K, 2K and 4K (0.5K was removed in v1.6.0). It is auto-selected from the requested pixel size in normal mode.\n\n[Aspect Ratios]\nGemini supports the following aspect ratios (model-dependent):\n- Common to all models: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9\n- Flash3.1 only: 1:4, 4:1, 1:8, 8:1\n\nNormal mode: provide outputWidth/outputHeight and the server will choose the closest Gemini aspect ratio and source resolution, then resize to the requested pixel size.\nNo-resize mode: set noresize=true and provide aspectRatio plus output_resolution. The server will return Gemini's native pixel dimensions for that combination without post-generation resizing.\n\nIf you intentionally want to control resizing/cropping in normal mode, use the 'resizeMode' parameter: 'crop' (default, center crop), 'letterbox' (fit with padding), 'contain' (trim transparent margins then fit), or 'stretch' (distort to fit).\n\n[IMPORTANT]\nAlways preserve the user's prompt as-is, including language and nuance. Do not translate or summarize.`,
+  */
   parameters: GenerateImageParams,
   annotations: {
     title: 'Image Generator',
@@ -278,29 +282,8 @@ server.addTool({
       log.info('Starting image generation', { prompt: args.prompt });
       const usesNativeSize = args.noresize === true;
 
-      // Resolve model (alias → canonical → MODEL_CONFIG) and validate lifecycle.
-      // On/after the shutdown date the request is rejected before any Gemini API call.
-      const modelResolution = resolveModel(args.model);
-      if (!modelResolution.ok) {
-        log.error('Model resolution failed', { model: args.model, error: modelResolution.error });
-        return {
-          content: [
-            {
-              type: 'text' as const, text: JSON.stringify({
-                success: false,
-                message: modelResolution.error,
-                width: 0,
-                height: 0,
-                format: ''
-              })
-            },
-          ],
-        };
-      }
-      const modelWarning = modelResolution.warning;
-      if (modelWarning) {
-        log.warn('Deprecated model requested', { model: args.model, warning: modelWarning });
-      }
+      const modelResolution = resolveModelOrThrow(args.model);
+      const { aspectRatio, sourceResolution, transparency } = planGeneration(args, modelResolution);
 
       // Validate: outputPath is required for file and combine output types
       if ((args.outputType === 'file' || args.outputType === 'combine') && !args.outputPath) {
@@ -326,11 +309,7 @@ server.addTool({
         log.warn('Transparency requested with JPG format - transparency will be ignored');
       }
 
-      // 1. Resolve aspect ratio and output size
-      const aspectRatio: AspectRatioKey = usesNativeSize
-        ? args.aspectRatio!
-        : selectAspectRatio(args.outputWidth!, args.outputHeight!);
-      log.info('Selected aspect ratio', { aspectRatio });
+      log.info('Selected generation settings', { aspectRatio, sourceResolution, transparency });
 
       // 2. Load and prepare reference images from file paths
       const referenceImages: ReferenceImage[] = [];
@@ -354,34 +333,13 @@ server.addTool({
 
       // 3. Call Gemini API
       log.info('Calling Gemini API', { model: args.model, output_resolution: args.output_resolution });
-      // sourceResolution: Must be provided (if not specified, it will be determined automatically)
-      let sourceResolution: import('./utils/gemini-client.js').SourceResolution | undefined = args.output_resolution as import('./utils/gemini-client.js').SourceResolution;
-      if (!sourceResolution) {
-        const { selectSourceResolutionSmart } = await import('./utils/gemini-client.js');
-        sourceResolution = selectSourceResolutionSmart(args.outputWidth!, args.outputHeight!, aspectRatio);
-        log.info('Auto-selected sourceResolution', { sourceResolution });
-      }
-      // Clamp to a resolution the selected model supports (capabilities come from MODEL_CONFIG).
-      const supportedResolutions = modelResolution.config.capabilities.supportedResolutions;
-      if (!supportedResolutions.includes(sourceResolution)) {
-        const clamped = clampResolutionToModel(sourceResolution, supportedResolutions);
-        log.warn('Resolution not supported by selected model - clamping', {
-          model: modelResolution.key,
-          requested: sourceResolution,
-          using: clamped,
-        });
-        sourceResolution = clamped;
-      }
-      const outputSize = usesNativeSize
-        ? getGeminiNativeSize(aspectRatio, sourceResolution)
-        : { width: args.outputWidth!, height: args.outputHeight! };
-
       const geminiResult = await generateWithGemini({
         prompt: args.prompt,
         modelTier: args.model,
         sourceResolution,
         aspectRatio,
-        transparent: args.transparent && (args.output_format === 'png' || args.output_format === 'webp'),
+        transparent: transparency === 'chroma',
+        nativeTransparency: transparency === 'native',
         transparentColor: args.transparentColor,
         referenceImages,
         groundingType: args.grounding_type,
@@ -389,6 +347,11 @@ server.addTool({
         includeThoughts: args.include_thoughts,
       });
       const rawImageBuffer = geminiResult.imageBuffer;
+      const actualSize = await inspectGeneratedImage(rawImageBuffer, {
+        nativeTransparency: transparency === 'native',
+        minimumSize: sourceResolution === '8K' ? getGeminiNativeSize(modelResolution.key, aspectRatio, sourceResolution) : undefined,
+      });
+      const outputSize = usesNativeSize ? actualSize : { width: args.outputWidth!, height: args.outputHeight! };
 
       // Debug: save raw Gemini output (requires absolute outputPath when writing debug files)
       if (args.debug) {
@@ -435,9 +398,7 @@ server.addTool({
         resizeMode: args.resizeMode,
       });
 
-      const shouldApplyTransparency = args.transparent && (args.output_format === 'png' || args.output_format === 'webp');
-      // Resolve transparency color: null → 'auto' when transparent is true
-      const resolvedTransparentColor = shouldApplyTransparency
+      const resolvedTransparentColor = transparency === 'chroma'
         ? (args.transparentColor || '#FF00FF')
         : null;
 
@@ -448,12 +409,15 @@ server.addTool({
         resizeMode: args.resizeMode as 'crop' | 'stretch' | 'letterbox' | 'contain',
         skipResize: usesNativeSize,
         transparentColor: resolvedTransparentColor,
+        hasTransparency: transparency !== 'none',
         colorTolerance: args.colorTolerance,
         fringeMode: args.fringeMode,
       };
 
       let processedBuffer: Buffer;
-      if (args.debug) {
+      if (usesNativeSize && transparency === 'native') {
+        processedBuffer = rawImageBuffer;
+      } else if (args.debug) {
         const { buffer, debugInfo } = await postProcessWithDebug(rawImageBuffer, postProcessOptions);
         processedBuffer = buffer;
         if (debugInfo.selectedColor) {
@@ -494,7 +458,6 @@ server.addTool({
         format: args.output_format,
         mimeType,
         message: `Image generated successfully.${transparencyWarning}`,
-        warning: modelWarning,
       };
 
       // Debug: include prompt
@@ -504,6 +467,7 @@ server.addTool({
 
       if (args.include_metadata) {
         result.metadata = {
+          modelVersion: geminiResult.modelVersion,
           requestedGrounding: geminiResult.requestedGrounding,
           effectiveGrounding: geminiResult.effectiveGrounding,
           grounding: geminiResult.groundingMetadata,

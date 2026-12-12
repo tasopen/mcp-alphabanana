@@ -1,63 +1,23 @@
 /**
- * Select the best Gemini sourceResolution ('1K', '2K', '4K') from width/height and aspect ratio.
- * Uses the official Gemini table for all supported aspect ratios and resolutions.
- * The resolution list itself comes from the central model configuration.
- * Fallback: the largest resolution when the requested size exceeds every native size.
- */
-export function selectSourceResolutionSmart(width: number, height: number, aspectRatio: AspectRatioKey): SourceResolution {
-  const candidates = SUPPORTED_RESOLUTIONS
-    .map((resolution) => ({ resolution, native: GEMINI_NATIVE_SIZES[aspectRatio]?.[resolution] }))
-    .filter((entry): entry is { resolution: ResolutionKey; native: [number, number] } => Boolean(entry.native));
-
-  if (candidates.length === 0) {
-    throw new Error(`selectSourceResolutionSmart: No native sizes for aspect ratio "${aspectRatio}".`);
-  }
-
-  const largest = candidates[candidates.length - 1];
-
-  // If either side exceeds the largest native size, use the largest resolution.
-  if (width > largest.native[0] || height > largest.native[1]) {
-    return largest.resolution;
-  }
-
-  // To avoid upscaling: select the smallest resolution that still covers the requested size.
-  for (const candidate of candidates) {
-    if (width <= candidate.native[0] && height <= candidate.native[1]) {
-      return candidate.resolution;
-    }
-  }
-
-  // Theoretically unreachable: the largest candidate always covers the size here.
-  return largest.resolution;
-}
-/**
  * Gemini API wrapper for image generation.
  * Supports multiple model tiers and reference images.
  */
 
-import { GoogleGenAI, type Part } from '@google/genai';
-import { GEMINI_NATIVE_SIZES, type AspectRatioKey, type GeminiResolutionKey } from './aspect-ratio.js';
+import { Background, GoogleGenAI, type Part } from '@google/genai';
+import { LARGE_IMAGE_TIMEOUT_MS, MAX_GENERATED_BYTES } from './generation-plan.js';
 import {
-  SUPPORTED_RESOLUTIONS,
   clampResolutionToModel,
   clampThinkingLevelToModel,
+  type AspectRatioKey,
   type ModelInput,
   type ResolutionKey,
   type ThinkingLevel,
 } from '../config/model-config.js';
 import { resolveModelOrThrow } from '../model-resolver.js';
 
-// Source resolution mapping to API `imageSize` values ('1K', '2K', '4K').
-// v1.6.0: '0.5K' (API value '512') has been removed.
-const SOURCE_RESOLUTIONS: Record<SourceResolution, string> = {
-  '1K': '1K',
-  '2K': '2K',
-  '4K': '4K',
-} as const;
-
 /** Model names/aliases accepted by this client (canonical list: src/config/model-config.ts). */
 export type ModelTier = ModelInput;
-export type SourceResolution = GeminiResolutionKey;
+export type SourceResolution = ResolutionKey;
 export type GroundingType = 'none' | 'text' | 'image' | 'both';
 export type ThinkingMode = ThinkingLevel;
 
@@ -73,6 +33,7 @@ export interface GenerateWithGeminiOptions {
   sourceResolution: SourceResolution;
   aspectRatio: AspectRatioKey;
   transparent: boolean;
+  nativeTransparency?: boolean;
   transparentColor: string | null;
   referenceImages: ReferenceImage[];
   groundingType?: GroundingType;
@@ -97,6 +58,7 @@ export interface GeminiUsageMetadata {
 
 export interface GenerateWithGeminiResult {
   imageBuffer: Buffer;
+  modelVersion?: string;
   requestedGrounding: GroundingType;
   effectiveGrounding: GroundingType;
   groundingMetadata?: unknown;
@@ -238,9 +200,9 @@ export async function generateWithGemini(options: GenerateWithGeminiOptions): Pr
     throw new Error('GEMINI_API_KEY environment variable is not set');
   }
 
-  const genAI = new GoogleGenAI({ apiKey });
+  const genAI = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta', timeout: LARGE_IMAGE_TIMEOUT_MS } });
 
-  // Single resolution path: alias → canonical model → MODEL_CONFIG → lifecycle → capabilities → Google model ID.
+  // Single resolution path: alias → canonical model → capabilities and Google model ID.
   const resolvedModel = resolveModelOrThrow(options.modelTier);
   const model = resolvedModel.googleModelId;
   const modelName = resolvedModel.key;
@@ -251,9 +213,13 @@ export async function generateWithGemini(options: GenerateWithGeminiOptions): Pr
   let effectiveGroundingType: GroundingType | undefined = options.groundingType;
 
   if (!capabilities.supportedResolutions.includes(effectiveSourceResolution)) {
+    if (effectiveSourceResolution === '8K') throw new Error(`${modelName} does not support 8K generation.`);
     const clamped = clampResolutionToModel(effectiveSourceResolution, capabilities.supportedResolutions);
     console.warn(`[${modelName}] sourceResolution overridden from '${effectiveSourceResolution}' to '${clamped}' (supported: ${capabilities.supportedResolutions.join(', ')})`);
     effectiveSourceResolution = clamped;
+  }
+  if (options.nativeTransparency && !capabilities.nativeTransparency) {
+    throw new Error(`${modelName} does not support native transparency.`);
   }
 
   if (!capabilities.grounding && effectiveGroundingType && effectiveGroundingType !== 'none') {
@@ -261,8 +227,7 @@ export async function generateWithGemini(options: GenerateWithGeminiOptions): Pr
     effectiveGroundingType = 'none';
   }
 
-  // Thinking level: clamp to the levels the model supports (e.g. NanoBanana2.1 accepts
-  // minimal/medium/high with a model default of medium; Flash3.1/Pro3 accept minimal/high).
+  // Thinking level: clamp to the levels the model supports.
   const requestedThinkingLevel = options.thinkingMode ??
     capabilities.defaultThinkingLevel ?? 'minimal';
   const effectiveThinkingLevel = capabilities.thinking
@@ -275,7 +240,7 @@ export async function generateWithGemini(options: GenerateWithGeminiOptions): Pr
   // Build the prompt with transparency instructions
   let enhancedPrompt = options.prompt;
 
-  if (options.transparent) {
+  if (options.transparent && !options.nativeTransparency) {
     const bgColor = (!options.transparentColor || options.transparentColor === 'auto')
       ? '#FF00FF'
       : options.transparentColor;
@@ -338,7 +303,8 @@ The background uniformity is critical for post-processing.`;
     responseModalities: ['IMAGE', 'TEXT'],
     imageConfig: {
       aspectRatio: options.aspectRatio,
-      imageSize: SOURCE_RESOLUTIONS[effectiveSourceResolution],
+      imageSize: effectiveSourceResolution,
+      ...(options.nativeTransparency ? { background: Background.TRANSPARENT } : {}),
     },
   };
 
@@ -407,13 +373,12 @@ The background uniformity is critical for post-processing.`;
     console.error('--- GEMINI API RESPONSE ---');
     if (response && response.candidates && response.candidates.length > 0) {
       try {
-        const respLog = JSON.parse(JSON.stringify(response));
+        // Replace image data during serialization, not after cloning the full response.
+        const respLog = JSON.parse(JSON.stringify(response, (key, value) =>
+          key === 'data' && typeof value === 'string' ? `[${value.length} base64 chars]` : value));
         // Truncate base64 in response logs
         if (respLog.candidates[0].content && respLog.candidates[0].content.parts) {
           respLog.candidates[0].content.parts = respLog.candidates[0].content.parts.map((p: any) => {
-            if (p.inlineData && p.inlineData.data) {
-              p.inlineData.data = truncateBase64(p.inlineData.data);
-            }
             omitStringField(p, 'thoughtSignature');
             return p;
           });
@@ -453,6 +418,12 @@ The background uniformity is critical for post-processing.`;
       for (const part of content.parts) {
         if (part.inlineData && part.inlineData.data) {
           const base64Data = part.inlineData.data;
+          if (Buffer.byteLength(base64Data, 'base64') > MAX_GENERATED_BYTES) {
+            throw new Error('Gemini image exceeds the 128 MiB input limit.');
+          }
+          if (options.nativeTransparency && part.inlineData.mimeType !== 'image/png') {
+            throw new Error('Gemini did not return image/png for the native transparency request.');
+          }
           const thoughtSignature = typeof content?.thoughtSignature === 'string'
             ? content.thoughtSignature
             : (typeof firstCandidate?.thoughtSignature === 'string' ? firstCandidate.thoughtSignature : undefined);
@@ -467,6 +438,7 @@ The background uniformity is critical for post-processing.`;
 
           return {
             imageBuffer: Buffer.from(base64Data, 'base64'),
+            modelVersion: response.modelVersion,
             requestedGrounding,
             effectiveGrounding,
             groundingMetadata: firstCandidate?.groundingMetadata,

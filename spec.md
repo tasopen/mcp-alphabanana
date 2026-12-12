@@ -1,17 +1,17 @@
 ---
 title: "mcp-alphabanana Specification"
-version: "1.6.0"
+version: "1.7.0"
 license: "MIT"
-node_compatibility: ">=18"
+node_compatibility: "^22.14.0 || ^24.0.0 || >=26.0.0"
 ---
 
-# mcp-alphabanana Specification (v1.6.0, Nano Banana 2.1)
+# mcp-alphabanana Specification (v1.7.0, Nano Banana 3)
 
 ## 1. Overview
 
-mcp-alphabanana is a Model Context Protocol server for generating image assets using Google Gemini AI. Google Nano Banana 2.1 (`gemini-nano-banana-2.1`) is the default model; the server supports 1K/2K/4K output, improved multi-image reasoning, thinking processes, grounding search, and an extended transparency pipeline (WebP supported).
+mcp-alphabanana is a Model Context Protocol server for generating image assets using Google Gemini AI. Nano Banana 3 (`gemini-nano-banana-3`) is the default model and supports direct 8K and native transparent PNG through `generateContent`. Advanced image editing is out of scope.
 
-**This version is re-implemented with [FastMCP 3](https://www.npmjs.com/package/fastmcp)**, resulting in a significantly simplified codebase and flexible output format options.
+The server uses [FastMCP](https://www.npmjs.com/package/fastmcp) over standard input/output.
 
 ---
 
@@ -19,6 +19,7 @@ mcp-alphabanana is a Model Context Protocol server for generating image assets u
 
 | Version | Date | Highlights |
 |---|---|---|
+| 1.7.0 | 2026-12-12 | Nano Banana 3 becomes the default; direct 8K, native PNG alpha, and dependency updates; `Flash3.1` and `Flash2.5` removed. |
 | 1.6.0 | 2026-10-08 | Nano Banana 2.1 (`gemini-nano-banana-2.1`) becomes the default model; `flash` alias updated; `0.5K` removed (1K/2K/4K only); Flash3.1 deprecated with shutdown on 2026-10-29; central model configuration (`src/config/model-config.ts`) introduced. |
 | 1.4.3 | 2026-03-24 | Bump version to prepare a rebuilt MCPB bundle (repackage with updated artifacts). |
 | 1.4.2 | 2026-03-22 | Reduce npm package size by excluding image assets; improve cross-platform `.mcpb` bundling; add logo icon to README. |
@@ -29,15 +30,14 @@ To ensure a smooth transition for existing MCP clients (GitHub Copilot, Claude D
 
 | Input Model ID | Internal Model ID | Description |
 | --- | --- | --- |
-| `NanoBanana2.1` | `gemini-nano-banana-2.1` | **Default.** Google Nano Banana 2.1. 1K/2K/4K, up to 14 reference images, Thinking/Grounding. |
-| `Flash3.1` | `gemini-3.1-flash-image` | **Deprecated** (shutdown 2026-10-29). Ultra-fast, supports Thinking/Grounding. |
+| `NanoBanana3` | `gemini-nano-banana-3` | **Default.** 1K/2K/4K/8K, native PNG alpha, Thinking/Grounding. |
+| `NanoBanana2.1` | `gemini-nano-banana-2.1` | Previous default. 1K/2K/4K, Thinking/Grounding. |
 | `Lite3.1` | `gemini-3.1-flash-lite-image` | Ultra-fast, cost-effective 1K-only model. No Search Grounding. |
-| `Flash2.5` | `gemini-2.5-flash-image` | Legacy Flash. High stability. Low cost. 1K only. |
 | `Pro3` | `gemini-3-pro-image` | High-fidelity Pro model. |
-| `flash` | `gemini-nano-banana-2.1` | Alias for the default model (`NanoBanana2.1`). |
+| `flash` | `gemini-nano-banana-3` | Alias for `NanoBanana3`. |
 | `pro` | `gemini-3-pro-image` | Alias for `Pro3`. |
 
-All model metadata (public names, Google model IDs, default, aliases, lifecycle/shutdown date, capabilities, supported resolutions) is defined once in `src/config/model-config.ts` and consumed by the MCP schema, the model resolver (`src/model-resolver.ts`), and validation layers.
+Model metadata is defined in `src/config/model-config.ts` and consumed by the MCP schema, the model resolver, and generation planning. Migrate `Flash3.1` to `NanoBanana3` and `Flash2.5` to `Lite3.1`.
 
 ---
 
@@ -52,11 +52,12 @@ The server uses a **Table-Driven Selection** logic to match the requested dimens
 * **Source Resolution (`output_resolution`):**
 * `1K`: Max side ~1024px (Default).
 * `2K`, `4K`: High-resolution tiers.
-* `0.5K` was removed in v1.6.0; requests are rejected with an explicit validation error (`Invalid output_resolution: 0.5K. Supported resolutions are 1K, 2K, and 4K.`).
+* `8K`: NanoBanana3 only, `v1beta`, `outputType: "file"`, absolute `outputPath`. The API timeout is 300 seconds. Normal mode accepts up to 8192 per side and selects 8K above 4096; `noresize` reports actual pixel dimensions (which can exceed 8192 on one side). Responses above 128 MiB or 67,108,864 pixels are rejected; an undersized 8K response is not upscaled to pass validation.
+* `0.5K` is rejected.
 
-* **New Aspect Ratios (Flash 3.1 exclusive):**
+* **Aspect ratios:**
 * Standard: `1:1`, `4:3`, `3:4`, `16:9`, `9:16`, `21:9`.
-* Extended: `1:4`, `4:1`, `1:8`, `8:1`.
+* Extended (`NanoBanana3`, `NanoBanana2.1`): `1:4`, `4:1`, `1:8`, `8:1`.
 
 **Auto-Selection Example:**
 If a user requests `1000x240`:
@@ -92,10 +93,10 @@ export const SUPPORTED_ASPECT_RATIOS = {
 ### 3.2 Advanced Features
 
 * **Thinking Mode (`thinking_mode`):**
-* `medium` (default): Matches NanoBanana2.1's model default.
+* `medium` (default): Matches NanoBanana3's model default.
 * `minimal`: Lowest latency responses (thinking still occurs).
 * `high`: Deeper reasoning for complex prompts.
-* Supported levels are model-specific: `NanoBanana2.1` accepts `minimal`/`medium`/`high`; `Flash3.1` and `Pro3` accept `minimal`/`high` and fall back to their own default (`minimal`) when given an unsupported level. Non-thinking models (`Lite3.1`, `Flash2.5`) ignore the setting.
+* `NanoBanana3` and `NanoBanana2.1` accept all three levels; `Pro3` accepts `minimal`/`high`, with fallback to `minimal`. `Lite3.1` ignores the setting.
 
 * **Thought Summaries (`include_thoughts`):**
 * `false` (default): Returns only the image.
@@ -149,7 +150,7 @@ The post-processing pipeline applied after receiving the raw Gemini image is as 
 
 ## 5. Multi-Image Reference Strategy
 
-NanoBanana2.1, Flash3.1, Pro3 and Lite3.1 support up to **14 reference images** (Flash2.5: 3). The server will automatically index these to allow LLMs to give specific instructions.
+The server accepts up to **14 reference images** for each supported model.
 
 * **Indexing Logic:** Images are passed to the API with internal tags like `input_file_0` through `input_file_13`.
 * **Instruction Example:**
@@ -159,7 +160,7 @@ NanoBanana2.1, Flash3.1, Pro3 and Lite3.1 support up to **14 reference images** 
 
 ### Reference Image Validation Rules
 
-- Count: 0–14 for NanoBanana2.1 / Flash3.1 / Pro3 / Lite3.1; 0–3 for Flash2.5.
+- Count: 0–14.
 - MIME Types: `image/png`, `image/jpeg`, `image/webp`.
 - Size Limit: 5 MiB per file (server-side enforced).
 - Path Requirements: `referenceImages` passed as local file paths must be readable by the process; in CLI contexts they should be absolute or resolved relative to the working directory.
@@ -172,23 +173,21 @@ NanoBanana2.1, Flash3.1, Pro3 and Lite3.1 support up to **14 reference images** 
   name: "generate_image",
   parameters: {
     prompt: z.string(),
-    model: z.enum(["NanoBanana2.1", "Flash3.1", "Lite3.1", "Flash2.5", "Pro3", "flash", "pro"]).default("NanoBanana2.1"),
-    output_resolution: z.string().optional(), // validated against ["1K", "2K", "4K"]; "0.5K" is rejected
+    model: z.enum(["NanoBanana3", "NanoBanana2.1", "Lite3.1", "Pro3", "flash", "pro"]).default("NanoBanana3"),
+    output_resolution: z.string().optional(), // validated against ["1K", "2K", "4K", "8K"]
     output_format: z.enum(["png", "jpg", "webp"]).default("png"),
     transparent: z.boolean().default(false),
     grounding_type: z.enum(["none", "text", "image", "both"]).default("none"),
     thinking_mode: z.enum(["minimal", "medium", "high"]).default("medium"),
     include_thoughts: z.boolean().default(false),
-    reference_images: z.array(z.object({
-      data: z.string(), // base64 or local file path (implementation may accept file paths)
+    referenceImages: z.array(z.object({
       description: z.string().optional(),
-      filePath: z.string().optional()
+      filePath: z.string()
     })).max(14).optional(),
     debug: z.boolean().default(false),
     colorTolerance: z.number().int().min(0).max(255).default(30),
     fringeMode: z.enum(["auto","crisp","hd"]).default("auto"),
     resizeMode: z.enum(["crop","stretch","letterbox","contain"]).default("crop"),
-    outputCompression: z.number().int().min(0).max(100).default(85),
     include_metadata: z.boolean().default(false),
     outputType: z.enum(["file","base64","combine"]).default("combine"),
   }
@@ -201,11 +200,10 @@ NanoBanana2.1, Flash3.1, Pro3 and Lite3.1 support up to **14 reference images** 
 
 Model capabilities are declared once in `src/config/model-config.ts` and enforced by the model resolver and client.
 
-- Thinking/Grounding features (`thinking_mode`, `include_thoughts`, `grounding_type`): `NanoBanana2.1`, `Flash3.1`, `Pro3`.
-- Thinking levels: `NanoBanana2.1` → `minimal`/`medium`/`high` (default `medium`); `Flash3.1`/`Pro3` → `minimal`/`high` (default `minimal`); `Lite3.1`/`Flash2.5` → none.
-- Extended aspect ratio: 1:4, 4:1, 1:8, 8:1 (Flash 3.1 family).
-- Supported resolutions: 1K, 2K, 4K for `NanoBanana2.1`, `Flash3.1`, `Pro3`; 1K only for `Lite3.1` and `Flash2.5`.
-- Max reference images: 14 for `NanoBanana2.1`, `Flash3.1`, `Pro3`, `Lite3.1`; 3 for `Flash2.5`.
+- `NanoBanana3`: 1K/2K/4K/8K, thinking, grounding, extended aspect ratios, and native PNG alpha.
+- `NanoBanana2.1`: 1K/2K/4K, thinking, grounding, extended aspect ratios.
+- `Pro3`: 1K/2K/4K, thinking, grounding. `Lite3.1`: 1K only.
+- `transparent: true` with NanoBanana3 PNG and no `transparentColor` sends `imageConfig.background: TRANSPARENT`. A PNG with actual non-opaque alpha is required. No-resize returns the original bytes; resized PNG preserves alpha. An explicit key color, WebP, or a different model uses the chroma-key path; JPEG ignores transparency and warns.
 
 ---
 
@@ -236,9 +234,9 @@ Notes for implementers:
 
 ## 10. Testing & CI Integration
 
-- Unit tests: `test/model-config.test.ts` (model mapping, default model, aliases, Flash3.1 lifecycle/shutdown with an injectable clock, resolution validation) and `test/transparency.test.ts` (existing transparency pipeline behaviour).
+- Unit tests cover model and resolution selection, Gemini request construction, native PNG validation and resizing, and existing chroma-key behaviour.
 - Sanity tests: See `test/sanity.test.ts` for MCP connection, tool schema, and basic generation checks.
-- Full pipeline tests: See `test/full.test.ts` for end-to-end generation scenarios (including `0.5K` rejection and Flash3.1 deprecation warnings).
+- Full pipeline tests: `test/full.test.ts`; paid 8K acceptance: `npm run test:8k`.
 - Run tests locally: `npm run test` (unit + sanity), `npm run test:unit`, `npm run test:full`; add `-- --coverage` for coverage.
 - Development commands: `npm run dev` (MCP dev server), `npm run inspect` (MCP Inspector UI).
 

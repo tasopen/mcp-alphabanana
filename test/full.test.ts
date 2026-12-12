@@ -5,15 +5,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { callToolAndParse, closeMcpClient, createMcpClient } from './helpers/mcp-client.js';
 import { ensureReferenceImage } from './helpers/fixtures.js';
 import { fallbackDir, outputDir } from './helpers/paths.js';
-import { MODEL_CONFIG } from '../src/config/model-config.js';
-import { isShutdownReached } from '../src/model-resolver.js';
 
 const hasApiKey = Boolean(process.env.GEMINI_API_KEY);
 const unwritablePath = process.env.MCP_TEST_UNWRITABLE_PATH;
 const hasFallbackPath = Boolean(unwritablePath && path.isAbsolute(unwritablePath));
-// Flash3.1 API tests only run while the model is still served by Google.
-const flash31ShutdownDate = MODEL_CONFIG['Flash3.1'].shutdownDate!;
-const flash31Available = !isShutdownReached(flash31ShutdownDate, new Date());
 
 describe('mcp-alphabanana full', () => {
   let handle: Awaited<ReturnType<typeof createMcpClient>> | null = null;
@@ -264,7 +259,7 @@ describe('mcp-alphabanana full', () => {
     }
 
     expect(message).toContain('Invalid output_resolution: 0.5K');
-    expect(message).toContain('Supported resolutions are 1K, 2K, and 4K');
+    expect(message).toContain('Supported resolutions are 1K, 2K, 4K, and 8K');
   });
 
   test.runIf(hasApiKey)('Pro3 noresize with 1K returns 1K native dimensions', async () => {
@@ -296,35 +291,7 @@ describe('mcp-alphabanana full', () => {
     expect(parsed.height).toBe(1024);
   });
 
-  test.runIf(hasApiKey && flash31Available)('Flash3.1 still generates before shutdown and returns a deprecation warning', async () => {
-    if (!handle) throw new Error('MCP client not initialized');
-
-    const request = {
-      name: 'generate_image',
-      arguments: {
-        prompt: 'A simple red heart icon on a white background.',
-        model: 'Flash3.1',
-        outputFileName: 'full_flash31_deprecated',
-        outputType: 'base64',
-        outputWidth: 32,
-        outputHeight: 32,
-        output_format: 'png',
-        transparent: false,
-      },
-    };
-
-    const { parsed } = await callToolAndParse(handle.client, request, {
-      testName: 'full: Flash3.1 deprecation warning before shutdown',
-    });
-    expect(parsed.success).toBe(true);
-    expect(parsed.base64).toBeTruthy();
-    expect(parsed.mimeType).toBe('image/png');
-    // Migration warning surfaced while the request is still allowed.
-    expect(parsed.warning).toContain('Flash3.1 (gemini-3.1-flash-image) is deprecated.');
-    expect(parsed.warning).toContain('Please migrate to NanoBanana2.1.');
-  });
-
-  test.runIf(hasApiKey)('flash alias resolves to NanoBanana2.1 and generates', async () => {
+  test.runIf(hasApiKey)('flash alias resolves to NanoBanana3 and generates', async () => {
     if (!handle) throw new Error('MCP client not initialized');
 
     const request = {

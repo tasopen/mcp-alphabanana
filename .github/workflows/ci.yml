@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_8k:
+        description: Run paid 8K acceptance tests on Linux
+        type: boolean
+        default: false
 
 jobs:
   build-and-sanity:
@@ -83,5 +88,11 @@ jobs:
       - name: Run image generation smoke test
         if: steps.gemini-key.outputs.present == 'true'
         run: npm test
+        env:
+          GEMINI_API_KEY: ${{ secrets['GEMINI_API_KEY'] }}
+
+      - name: Run paid 8K acceptance tests
+        if: inputs.test_8k && matrix.os == 'ubuntu-latest'
+        run: npm run test:8k
         env:
           GEMINI_API_KEY: ${{ secrets['GEMINI_API_KEY'] }}

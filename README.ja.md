@@ -293,9 +293,9 @@ VS Code 設定（`.vscode/settings.json` またはユーザー設定）に追加
 
 ```json
 {
-  "prompt": "クアラルンプールの今日の天気と主要スカイラインを盛り込んだモダンな旅行ポスター",
+  "prompt": "『きのうの主なニュース』という題のテレビニュース風の画像を作成してください。日本時間で昨日の日本国内の主要ニュースを Google 検索で３件調べ、信頼できる報道で事実を確認してください。画像には日付と各ニュースの短く読みやすい見出しを載せ、すべて日本語で表記してください。文字が背景に埋もれない、すっきりした報道番組風のデザインにしてください。実在する放送局のロゴは使わず、見出しや事実は捏造しないでください。",
   "model": "NanoBanana3",
-  "outputFileName": "kl_travel_poster",
+  "outputFileName": "yesterday_top_stories",
   "outputType": "file",
   "outputPath": "/path/to/output",
   "outputWidth": 1024,

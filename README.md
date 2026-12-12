@@ -295,9 +295,9 @@ Replace `/path/to/output` with a writable absolute directory (for example, `C:/i
 
 ```json
 {
-  "prompt": "A modern travel poster featuring today's weather and skyline highlights in Kuala Lumpur",
+  "prompt": "Create a TV news broadcast graphic in English titled YESTERDAY'S TOP STORIES. Use Google Search to find and verify three major world news stories from yesterday (UTC). Show the date and one short, readable headline per story. Use a clean, high-contrast newsroom layout with no real broadcaster logos. Do not invent headlines or details.",
   "model": "NanoBanana3",
-  "outputFileName": "kl_travel_poster",
+  "outputFileName": "yesterday_top_stories",
   "outputType": "file",
   "outputPath": "/path/to/output",
   "outputWidth": 1024,
